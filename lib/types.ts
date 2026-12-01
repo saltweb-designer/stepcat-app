@@ -166,6 +166,12 @@ export interface NoteDoc {
   text: string;
   /** ピン留めしたノートは一覧の一番上に表示する */
   pinned: boolean;
+  /** 「済」にしたノート。一覧の下の済セクションにカテゴリごとにまとめ、タイトルだけの折りたたみで表示する */
+  done: boolean;
+  /** 済にしたときに本文から自動で付けたタイトル */
+  doneTitle: string;
+  /** 済にした時刻（ミリ秒）。済セクションの並び順に使う */
+  doneAtMs: number;
 }
 
 /** Firestore の users/{uid}/appLinks/{id} ドキュメントの形。ユーザーが自由に登録する関連アプリ */

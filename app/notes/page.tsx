@@ -7,12 +7,14 @@ import LoginPrompt from "@/components/auth/LoginPrompt";
 import ErrorBanner from "@/components/dashboard/ErrorBanner";
 import NewNoteCard from "@/components/notes/NewNoteCard";
 import NoteCard from "@/components/notes/NoteCard";
+import DoneNotesSection, { type DoneNoteGroup } from "@/components/notes/DoneNotesSection";
 import NoteCategoryFilter, { ALL_CATEGORIES } from "@/components/notes/NoteCategoryFilter";
 import NoteCategoryModal from "@/components/notes/NoteCategoryModal";
 import { useAuth } from "@/contexts/AuthContext";
 import { useNoteCategories } from "@/hooks/useNoteCategories";
 import { useNotes } from "@/hooks/useNotes";
 import { UNCATEGORIZED_ID } from "@/lib/notes";
+import type { NoteDoc } from "@/lib/types";
 
 export default function NotesPage() {
   const { user, loading } = useAuth();
@@ -24,6 +26,8 @@ export default function NotesPage() {
     setNoteText,
     duplicateNote,
     setNotePinned,
+    setNoteDone,
+    refreshDoneTitle,
     deleteNote,
   } = useNotes(user?.uid);
   const {
@@ -59,12 +63,55 @@ export default function NotesPage() {
       result = result.filter(
         (note) =>
           note.text.toLowerCase().includes(q) ||
+          note.doneTitle.toLowerCase().includes(q) ||
           (categoryNameById.get(note.categoryId) ?? "未分類").toLowerCase().includes(q)
       );
     }
-    // ピン留めしたノートを先頭に。それ以外は更新順のまま
-    return [...result].sort((a, b) => Number(b.pinned) - Number(a.pinned));
+    return result;
   }, [notes, selectedFilter, searchQuery, categoryNameById]);
+
+  // ピン留めしたノートを先頭に。それ以外は更新順のまま
+  const activeNotes = useMemo(
+    () => filteredNotes.filter((note) => !note.done).sort((a, b) => Number(b.pinned) - Number(a.pinned)),
+    [filteredNotes]
+  );
+
+  // 済のノートはカテゴリごとにまとめる（カテゴリの並び順 → 未分類）。各カテゴリ内は済にした順の新しい順
+  const doneGroups = useMemo<DoneNoteGroup[]>(() => {
+    const done = filteredNotes.filter((note) => note.done).sort((a, b) => b.doneAtMs - a.doneAtMs);
+    const byCategory = new Map<string, NoteDoc[]>();
+    for (const note of done) {
+      const key = categoryNameById.has(note.categoryId) ? note.categoryId : UNCATEGORIZED_ID;
+      byCategory.set(key, [...(byCategory.get(key) ?? []), note]);
+    }
+    const order = [...categories.map((c) => c.id), UNCATEGORIZED_ID];
+    return order
+      .filter((id) => byCategory.has(id))
+      .map((id) => ({ id, name: categoryNameById.get(id) ?? "未分類", notes: byCategory.get(id)! }));
+  }, [filteredNotes, categories, categoryNameById]);
+
+  const renderNoteCard = (note: NoteDoc, embedded = false) => (
+    <NoteCard
+      key={note.id}
+      note={note}
+      embedded={embedded}
+      categoryName={categoryNameFor(note.categoryId)}
+      categories={categories}
+      onSave={async (categoryId, text) => {
+        await updateNote(note.id, categoryId, text);
+        // 済のノートは本文が変わったらタイトルも付け直す（待たずに閉じる）
+        if (note.done && text !== note.text) {
+          refreshDoneTitle(note.id, text).catch((err) => console.error("タイトルの付け直しに失敗しました", err));
+        }
+      }}
+      onToggleCheck={(text) => setNoteText(note.id, text)}
+      onDuplicate={() => duplicateNote(note)}
+      onTogglePin={() => setNotePinned(note.id, !note.pinned)}
+      onToggleDone={() => setNoteDone(note, !note.done)}
+      onDelete={() => deleteNote(note.id)}
+      onManageCategories={() => setCategoryModalOpen(true)}
+    />
+  );
 
   const newNoteCategoryId = selectedFilter === ALL_CATEGORIES ? UNCATEGORIZED_ID : selectedFilter;
 
@@ -123,28 +170,15 @@ export default function NotesPage() {
               onManageCategories={() => setCategoryModalOpen(true)}
             />
 
-            {filteredNotes.length === 0 ? (
+            {activeNotes.length === 0 && doneGroups.length === 0 ? (
               <p className="py-8 text-center text-sm text-gray-400">
                 {searchQuery.trim() ? "見つかりませんでした" : "まだノートがありません"}
               </p>
             ) : (
-              <div className="flex flex-col gap-3">
-                {filteredNotes.map((note) => (
-                  <NoteCard
-                    key={note.id}
-                    note={note}
-                    categoryName={categoryNameFor(note.categoryId)}
-                    categories={categories}
-                    onSave={(categoryId, text) => updateNote(note.id, categoryId, text)}
-                    onToggleCheck={(text) => setNoteText(note.id, text)}
-                    onDuplicate={() => duplicateNote(note)}
-                    onTogglePin={() => setNotePinned(note.id, !note.pinned)}
-                    onDelete={() => deleteNote(note.id)}
-                    onManageCategories={() => setCategoryModalOpen(true)}
-                  />
-                ))}
-              </div>
+              <div className="flex flex-col gap-3">{activeNotes.map((note) => renderNoteCard(note))}</div>
             )}
+
+            <DoneNotesSection groups={doneGroups} renderCard={(note) => renderNoteCard(note, true)} />
           </>
         ) : (
           <LoginPrompt />

@@ -16,6 +16,7 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import type { NoteDoc } from "@/lib/types";
+import { firstLine, generateTitle } from "@/lib/ai-title";
 
 export function useNotes(uid: string | undefined) {
   const [notes, setNotes] = useState<NoteDoc[]>([]);
@@ -37,6 +38,9 @@ export function useNotes(uid: string | undefined) {
               categoryId: data.categoryId ?? "",
               text: data.text ?? "",
               pinned: data.pinned ?? false,
+              done: data.done ?? false,
+              doneTitle: data.doneTitle ?? "",
+              doneAtMs: data.doneAtMs ?? 0,
             } satisfies NoteDoc;
           })
         );
@@ -100,6 +104,30 @@ export function useNotes(uid: string | undefined) {
     await updateDoc(doc(db, "users", uid, "notes", id), { pinned });
   };
 
+  /**
+   * 「済」の切り替え。済にするときは本文からタイトルを自動で付ける。
+   * updatedAt は変えず、戻したときに元の並び位置に戻るようにする
+   */
+  const setNoteDone = async (note: NoteDoc, done: boolean) => {
+    if (!uid) return;
+    const ref = doc(db, "users", uid, "notes", note.id);
+    if (!done) {
+      await updateDoc(ref, { done: false });
+      return;
+    }
+    // 先に済へ移し、タイトルは生成できしだい追記する（AIの応答待ちで操作を止めない）
+    await updateDoc(ref, { done: true, pinned: false, doneAtMs: Date.now(), doneTitle: firstLine(note.text).slice(0, 30) });
+    const title = await generateTitle(note.text);
+    if (title) await updateDoc(ref, { doneTitle: title });
+  };
+
+  /** 済のノートの本文を編集したあと、タイトルも付け直す */
+  const refreshDoneTitle = async (id: string, text: string) => {
+    if (!uid) return;
+    const title = await generateTitle(text);
+    if (title) await updateDoc(doc(db, "users", uid, "notes", id), { doneTitle: title });
+  };
+
   /** ノートに紐づく画像（noteImages）もまとめて削除する */
   const deleteNote = async (id: string) => {
     if (!uid) return;
@@ -113,7 +141,7 @@ export function useNotes(uid: string | undefined) {
   };
 
   return uid
-    ? { notes, loading, error, addNote, updateNote, setNoteText, duplicateNote, setNotePinned, deleteNote }
+    ? { notes, loading, error, addNote, updateNote, setNoteText, duplicateNote, setNotePinned, setNoteDone, refreshDoneTitle, deleteNote }
     : {
         notes: [],
         loading: false,
@@ -123,6 +151,8 @@ export function useNotes(uid: string | undefined) {
         setNoteText: async () => {},
         duplicateNote: async () => {},
         setNotePinned: async () => {},
+        setNoteDone: async () => {},
+        refreshDoneTitle: async () => {},
         deleteNote: async () => {},
       };
 }
